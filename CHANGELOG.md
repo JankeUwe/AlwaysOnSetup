@@ -18,6 +18,8 @@ not delete anything.
   before the listener step (error 0x533 otherwise). Not found or not readable: skipped.
 - **Delete dialog for an orphaned role:** now says that with prepared objects the answer
   should be "No", which leaves role and AD object untouched.
+- **After removing an orphaned role:** the tool re-checks the AD object. The AD team is only asked
+  when the object really got disabled; if it stays active, AG and listener are created in the same run.
 - Not tested live (no domain in the lab); syntax and BOM checked only.
 
 ## [1.3.11] — 2026-12-02

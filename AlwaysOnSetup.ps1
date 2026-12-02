@@ -2594,7 +2594,14 @@ CREATE ENDPOINT [HADR_Endpoint]
                     Start-Sleep -Seconds 2
                     Remove-ClusterGroup -Name $agName -RemoveResources -Force -ErrorAction Stop
                     Write-RtfSuccess -Rtb $Rtb -Msg "  WSFC-Gruppe '$agName' gelöscht."
-                    Write-VcoDisabledHint -Names $vcoNames -Rtb $Rtb
+                    # Nur das AD-Team anfordern, wenn das Objekt wirklich deaktiviert wurde.
+                    # Bleibt es aktiv (oder ist es nicht prüfbar), legt das Tool AG und Listener
+                    # im selben Lauf an; ein Fehler zeigt sich dort mit Hinweis (0x533).
+                    foreach ($vn in $vcoNames) {
+                        if ((Test-ListenerAdObject -Name $vn -Rtb $Rtb) -eq 'disabled') {
+                            Write-VcoDisabledHint -Names @($vn) -Rtb $Rtb
+                        }
+                    }
                 } catch {
                     Write-RtfWarn -Rtb $Rtb -Msg "  WSFC-Gruppe konnte nicht gelöscht werden: $_"
                 }
