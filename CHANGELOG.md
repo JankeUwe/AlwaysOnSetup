@@ -6,6 +6,22 @@
 
 - `Install-Script AlwaysOnSetup`. Added the PSScriptInfo header to AlwaysOnSetup.ps1; README mentions the gallery install.
 
+## [1.3.11] — 2026-12-02
+
+### Check for different SQL service accounts per node
+
+The tool only took the service account of the first node. If the nodes ran under different
+accounts, nothing warned about it, and the replicas could not authenticate to each other:
+each replica connects with Windows authentication as its own service account, and the other
+node has no CONNECT permission on `HADR_Endpoint` for that account (error 1418 / `DISCONNECTED`).
+
+- **Reading the cluster:** the accounts of all nodes are compared and a warning lists
+  node and account when they differ.
+- **Step 1:** with differing accounts and a password entered, the account is also set on the
+  nodes that deviate, even when the account in the form equals the first node's account.
+  Nodes that already run under the target account are not touched (no service restart).
+  Without a password the step reports an error instead of skipping silently.
+
 ## [1.3.10] — 2026-11-01
 
 ### Backup preference selectable on SQL Server 2025

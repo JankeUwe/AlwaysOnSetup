@@ -1,6 +1,6 @@
 ﻿#Requires -RunAsAdministrator
 <#PSScriptInfo
-.VERSION 1.3.10
+.VERSION 1.3.11
 .GUID 3b8e5f2a-6c41-4d7e-9a53-1f0d8c2e7b64
 .AUTHOR Uwe Janke
 .COMPANYNAME dtcSoftware
@@ -70,7 +70,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 # Script-Version (für Log-Ausgabe)
 # ---------------------------------------------------------------------------
-$script:Version = '1.3.10'
+$script:Version = '1.3.11'
 
 # ---------------------------------------------------------------------------
 # Assemblies laden
@@ -930,6 +930,7 @@ function Get-ClusterAndSqlInfo {
     # ---- SQL Server Instanzen pro Node ----
     $sqlInstances   = @()
     $serviceAccount = ''
+    $nodeAccounts   = [ordered]@{}   # Node -> Dienstkonto laut WMI (fuer Abweichungs-Check)
     $alwaysOnStates = @()
     $sqlMajor       = 0
 
@@ -947,6 +948,7 @@ function Get-ClusterAndSqlInfo {
                             else { "$node\$($svc.Name -replace '^MSSQL\$','')" }
                 $sqlInstances += $instName
                 if (-not $serviceAccount) { $serviceAccount = $svc.StartName }
+                $nodeAccounts[$node] = $svc.StartName
 
                 # HADR-Status per T-SQL direkt abfragen
                 $aoEnabled = $false
@@ -973,6 +975,20 @@ function Get-ClusterAndSqlInfo {
             $sqlInstances += $node
         }
     }
+
+    # Check: laufen alle Nodes unter demselben Dienstkonto? Die Replikate authentifizieren sich
+    # per Windows-Auth mit dem Dienstkonto des Partners; ein abweichendes Konto hat auf dem
+    # anderen Node kein CONNECT auf HADR_Endpoint (Fehler 1418 / DISCONNECTED).
+    $distinctAccounts = @($nodeAccounts.Values | ForEach-Object { "$_".Trim().ToLowerInvariant() } | Select-Object -Unique)
+    $accountMismatch  = ($distinctAccounts.Count -gt 1)
+    if ($accountMismatch) {
+        Write-RtfWarn -Rtb $Rtb -Msg 'WARNUNG: Die Nodes laufen unter unterschiedlichen SQL-Dienstkonten:'
+        foreach ($k in $nodeAccounts.Keys) { Write-RtfWarn -Rtb $Rtb -Msg "    $k  ->  $($nodeAccounts[$k])" }
+        Write-RtfWarn -Rtb $Rtb -Msg '  Das Tool uebernimmt nur das Konto des ersten Nodes. Auf allen Nodes dasselbe Domaenenkonto verwenden:'
+        Write-RtfWarn -Rtb $Rtb -Msg '  Konto + Passwort eintragen, Schritt 1 setzt es dann auf allen Nodes (Dienst-Neustart).'
+    }
+    $info['NodeServiceAccounts']    = ($nodeAccounts.Keys | ForEach-Object { "$_=$($nodeAccounts[$_])" }) -join '|'
+    $info['ServiceAccountMismatch'] = $accountMismatch
 
     # Backup-Pfad per T-SQL statt Get-DbaDefaultPath
     $bakupPath = 'C:\System\Backups'
@@ -2215,19 +2231,40 @@ function Invoke-AlwaysOnSteps {
         ($Config.ServiceAccount.Trim() -ne $script:originalServiceAccount.Trim())
     )
 
+    # Nodes mit abweichendem Dienstkonto (Konto des ersten Nodes ist der Referenzwert, siehe Einlesen)
+    $mismatch = [bool]$script:serviceAccountMismatch
+    if ($mismatch) {
+        Write-RtfWarn -Rtb $Rtb -Msg '  WARNUNG: Die Nodes laufen unter unterschiedlichen Dienstkonten:'
+        foreach ($k in $script:nodeServiceAccounts.Keys) {
+            Write-RtfWarn -Rtb $Rtb -Msg "    $k  ->  $($script:nodeServiceAccounts[$k])"
+        }
+    }
+
     if (-not $Config.ServiceAccount) {
         Write-RtfWarn -Rtb $Rtb -Msg '  Kein Service-Konto angegeben – Schritt übersprungen.'
-    } elseif (-not $accountChanged) {
+    } elseif (-not $accountChanged -and -not $mismatch) {
         Write-RtfInfo -Rtb $Rtb -Msg "  Service-Konto '$($Config.ServiceAccount)' entspricht dem bereits eingetragenen Konto – kein Update erforderlich."
     } else {
         # Passwort-Prüfung nur wenn tatsächlich geschrieben wird
         if (-not $Config.ServicePassword) {
-            Write-RtfError -Rtb $Rtb -Msg "  Neues Konto '$($Config.ServiceAccount)' angegeben, aber kein Passwort – Schritt übersprungen."
+            if ($accountChanged) {
+                Write-RtfError -Rtb $Rtb -Msg "  Neues Konto '$($Config.ServiceAccount)' angegeben, aber kein Passwort – Schritt übersprungen."
+            } else {
+                Write-RtfError -Rtb $Rtb -Msg "  Dienstkonten der Nodes weichen ab, aber kein Passwort für '$($Config.ServiceAccount)' angegeben – Angleich übersprungen. Replikation wird voraussichtlich an der Endpoint-Authentifizierung scheitern."
+            }
         } else {
             $secPwd = ConvertTo-SecureString $Config.ServicePassword -AsPlainText -Force
             foreach ($nc in $activeNodes) {
+                # Nur Abweichungs-Fall: Nodes, die schon auf dem Zielkonto laufen, nicht anfassen (kein Neustart)
+                if (-not $accountChanged) {
+                    $nodeAcct = $script:nodeServiceAccounts[$nc.Hostname]
+                    if ($nodeAcct -and $nodeAcct.Trim() -ieq $Config.ServiceAccount.Trim()) {
+                        Write-RtfInfo -Rtb $Rtb -Msg "  $($nc.SqlInstance): läuft bereits unter '$($Config.ServiceAccount)' – übersprungen."
+                        continue
+                    }
+                }
                 try {
-                    Write-RtfInfo -Rtb $Rtb -Msg "  $($nc.SqlInstance): Konto wird von '$($script:originalServiceAccount)' auf '$($Config.ServiceAccount)' geändert ..."
+                    Write-RtfInfo -Rtb $Rtb -Msg "  $($nc.SqlInstance): Konto wird von '$(if ($script:nodeServiceAccounts[$nc.Hostname]) { $script:nodeServiceAccounts[$nc.Hostname] } else { $script:originalServiceAccount })' auf '$($Config.ServiceAccount)' geändert ..."
                     $svcName = if ($nc.SqlInstance -match '\\') {
                         'MSSQL$' + ($nc.SqlInstance -split '\\')[1]
                     } else { 'MSSQLSERVER' }
@@ -3353,6 +3390,8 @@ $statusLabel.Text = T 'StatusReady'
 # ---------------------------------------------------------------------------
 $script:agConfig               = $null
 $script:originalServiceAccount = ''   # Beim Einlesen gesetzter Referenzwert
+$script:nodeServiceAccounts    = @{}  # Node -> Dienstkonto beim Einlesen
+$script:serviceAccountMismatch = $false
 
 # ---------------------------------------------------------------------------
 # Funktion: IPv4-Adresse/Subnetzmaske pruefen (vier Oktette, keine Kurzformen)
@@ -3395,6 +3434,12 @@ function Invoke-LoadData {
 
         # Originalwert für späteren Änderungsvergleich sichern
         $script:originalServiceAccount   = $rawInfo['OriginalServiceAccount']
+        $script:serviceAccountMismatch   = [bool]$rawInfo['ServiceAccountMismatch']
+        $script:nodeServiceAccounts      = @{}
+        foreach ($pair in ("$($rawInfo['NodeServiceAccounts'])" -split '\|' | Where-Object { $_ })) {
+            $kv = $pair -split '=', 2
+            if ($kv.Count -eq 2) { $script:nodeServiceAccounts[$kv[0].Trim()] = $kv[1].Trim() }
+        }
 
         # Node-Objekte
         $nodes = @($rawInfo['Node1'], $rawInfo['Node2'], $rawInfo['Node3'])
