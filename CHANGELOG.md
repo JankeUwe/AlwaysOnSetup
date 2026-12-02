@@ -6,6 +6,20 @@
 
 - `Install-Script AlwaysOnSetup`. Added the PSScriptInfo header to AlwaysOnSetup.ps1; README mentions the gallery install.
 
+## [1.3.12] — 2026-12-02
+
+### Use the AD object prepared by the AD team
+
+The AD team pre-stages the listener's computer object and IP. The tool should use them and
+not delete anything.
+
+- **Step 6:** new read-only pre-check (`Test-ListenerAdObject`, ADSI, no AD module needed) of
+  the listener's computer object. Enabled: reported and used. Disabled: warns the AD team
+  before the listener step (error 0x533 otherwise). Not found or not readable: skipped.
+- **Delete dialog for an orphaned role:** now says that with prepared objects the answer
+  should be "No", which leaves role and AD object untouched.
+- Not tested live (no domain in the lab); syntax and BOM checked only.
+
 ## [1.3.11] — 2026-12-02
 
 ### Check for different SQL service accounts per node

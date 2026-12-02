@@ -1,6 +1,6 @@
 ﻿#Requires -RunAsAdministrator
 <#PSScriptInfo
-.VERSION 1.3.11
+.VERSION 1.3.12
 .GUID 3b8e5f2a-6c41-4d7e-9a53-1f0d8c2e7b64
 .AUTHOR Uwe Janke
 .COMPANYNAME dtcSoftware
@@ -70,7 +70,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 # Script-Version (für Log-Ausgabe)
 # ---------------------------------------------------------------------------
-$script:Version = '1.3.11'
+$script:Version = '1.3.12'
 
 # ---------------------------------------------------------------------------
 # Assemblies laden
@@ -1575,6 +1575,7 @@ function Confirm-NetworkNameRemoval {
     $msg = "Das Tool möchte $What löschen.`r`n`r`n" +
            "ACHTUNG: Dabei deaktiviert Windows die AD-Computerobjekte:`r`n    $($Names -join ', ')`r`n`r`n" +
            "Ein Listener mit diesem Namen funktioniert danach erst wieder, wenn das AD-Team die Objekte aktiviert (Fehler 0x533).`r`n`r`n" +
+           "Hat das AD-Team die Objekte vorbereitet, hier 'Nein' wählen: dann bleiben Rolle und AD-Objekt unberührt.`r`n" +
            "Nur mit 'Ja' bestätigen, wenn das AD-Team die Objekte anschließend wieder aktivieren kann.`r`n`r`nTrotzdem löschen?"
     $answer = [System.Windows.Forms.MessageBox]::Show($msg, 'AlwaysOnSetup – AD-Computerobjekte betroffen',
         [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning,
@@ -1593,6 +1594,36 @@ function Write-VcoDisabledHint {
     $script:vcoToEnable = @(@($script:vcoToEnable) + $n | Sort-Object -Unique)
     Write-RtfWarn -Rtb $Rtb -Msg "  AD-Team: Computerobjekt(e) $($n -join ', ') aktivieren oder löschen. Das Cluster-Konto '$cno`$' braucht Vollzugriff darauf (bzw. 'Computerobjekte erstellen' in der OU)."
     Write-RtfWarn -Rtb $Rtb -Msg "  Grund: Beim Entfernen der Cluster-Ressource deaktiviert der Cluster das AD-Objekt; ein Listener mit diesem Namen scheitert sonst mit 0x533."
+}
+
+function Test-ListenerAdObject {
+    # Read-only-Vorabprüfung des vom AD-Team vorbereiteten Computerobjekts (Listener-Name).
+    # Aktiv -> wird einfach verwendet, es wird nichts gelöscht oder geändert.
+    # Deaktiviert -> der Listener scheiterte später mit 0x533: jetzt melden, AD-Team aktiviert.
+    # Kein AD / nicht gefunden / keine Rechte -> still überspringen (kein Abbruch).
+    # Gibt 'enabled', 'disabled' oder 'unknown' zurück. Braucht kein AD-Modul (ADSI).
+    param([string]$Name, [System.Windows.Forms.RichTextBox]$Rtb)
+    if (-not $Name) { return 'unknown' }
+    try {
+        $safe = $Name -replace '[\\*()\x00/]', ''
+        $searcher = [adsisearcher]"(&(objectCategory=computer)(sAMAccountName=$safe`$))"
+        $searcher.PropertiesToLoad.Add('userAccountControl') | Out-Null
+        $hit = $searcher.FindOne()
+        if (-not $hit) {
+            Write-RtfInfo -Rtb $Rtb -Msg "  AD-Computerobjekt '$Name' nicht gefunden (oder nicht lesbar) – der Cluster legt es beim Listener-Anlegen an, falls er das Recht hat."
+            return 'unknown'
+        }
+        $uac = [int]$hit.Properties['useraccountcontrol'][0]
+        if ($uac -band 2) {
+            Write-RtfWarn -Rtb $Rtb -Msg "  AD-Computerobjekt '$Name' ist DEAKTIVIERT. AD-Team: bitte aktivieren, sonst scheitert der Listener mit 0x533."
+            return 'disabled'
+        }
+        Write-RtfSuccess -Rtb $Rtb -Msg "  Vom AD-Team vorbereitetes Computerobjekt '$Name' ist aktiv – wird verwendet, es wird nichts gelöscht."
+        return 'enabled'
+    } catch {
+        Write-RtfInfo -Rtb $Rtb -Msg "  AD-Computerobjekt '$Name' nicht prüfbar ($($_.Exception.Message)) – übersprungen."
+        return 'unknown'
+    }
 }
 
 function Set-SqlLoginMode {
@@ -2516,6 +2547,8 @@ CREATE ENDPOINT [HADR_Endpoint]
     # 6. Availability Group anlegen                                       #
     # ------------------------------------------------------------------ #
     Write-RtfSection -Rtb $Rtb -Msg "Schritt 6: Availability Group '$($Config.AGName)' erstellen"
+    # Vorbereitetes AD-Objekt des Listeners prüfen (nur lesen); der Listener nutzt es später.
+    $null = Test-ListenerAdObject -Name $Config.ListenerName -Rtb $Rtb
     try {
         $agCheck = Invoke-DbaQuery -SqlInstance $primaryInstance -SqlCredential $sqlCred `
             -Query "SELECT name FROM sys.availability_groups WHERE name = N'$($Config.AGName)'" `

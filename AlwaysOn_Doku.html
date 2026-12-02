@@ -387,6 +387,7 @@
   <li>Registry-Key <code>HKLM:\Cluster\HadrAgNameToldMap</code> auf allen Nodes über die Remote-Registry bereinigen (PSRemoting nur als Fallback)</li>
 </ol>
 <p>Achtung: Enthielt die Gruppe einen Listener, deaktiviert der Cluster beim Löschen dessen AD-Computerobjekt; ohne Freigabe durch das AD-Team scheitert der neue Listener dann mit <code>0x533</code>. Das Tool löscht Netzwerknamen deshalb <strong>nie ohne Rückfrage</strong>: ein Warndialog nennt die betroffenen AD-Objekte, Vorauswahl ist „Nein“.</p>
+<p><strong>Vom AD-Team vorbereitete Objekte:</strong> Legt das AD-Team das Computerobjekt des Listeners (aktiviert) und die IP vorab an, nutzt das Tool diese einfach. Schritt 6 prüft das Objekt nur lesend (ADSI, kein AD-Modul nötig): aktiv wird gemeldet, deaktiviert wird vor dem Listener-Schritt für das AD-Team gewarnt. Gelöscht oder geändert wird dabei nichts.</p>
 
 <h2>Sicherheit</h2>
 <ul>
