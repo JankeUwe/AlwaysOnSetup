@@ -2215,7 +2215,7 @@ function Invoke-AlwaysOnSteps {
         $lines.Add('Cluster-Ressourcen (WSFC):')
         try {
             Get-ClusterGroup | ForEach-Object {
-                $lines.Add("  Gruppe: $($_.Name.Trim())  |  Status: $($_.State)  |  Owner: $($_.OwnerNode.Trim())")
+                $lines.Add("  Gruppe: $($_.Name.Trim())  |  Status: $($_.State)  |  Owner: $("$($_.OwnerNode.Name)".Trim())")
             }
         } catch { $lines.Add("  (nicht lesbar: $_)") }
         $lines.Add('')

@@ -16,6 +16,7 @@
 - **Enable HADR, error 5 (access denied):** when setting `HADR_Enabled` in the registry or restarting
   the service through the service control manager fails, the tool falls back to dbatools
   `Enable-DbaAgHadr -Force`. If both fail, the message contains both errors.
+- **Cluster settings backup:** the group list failed with "ClusterNode does not contain a method named 'Trim'" (`OwnerNode` is an object); it now uses the node name.
 - Not tested live (no WSFC/AD in the lab); syntax and BOM checked only.
 
 ## [1.3.12] — 2026-12-02
