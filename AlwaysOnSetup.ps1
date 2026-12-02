@@ -1,6 +1,6 @@
 ﻿#Requires -RunAsAdministrator
 <#PSScriptInfo
-.VERSION 1.3.12
+.VERSION 1.3.13
 .GUID 3b8e5f2a-6c41-4d7e-9a53-1f0d8c2e7b64
 .AUTHOR Uwe Janke
 .COMPANYNAME dtcSoftware
@@ -70,7 +70,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 # Script-Version (für Log-Ausgabe)
 # ---------------------------------------------------------------------------
-$script:Version = '1.3.12'
+$script:Version = '1.3.13'
 
 # ---------------------------------------------------------------------------
 # Assemblies laden
@@ -877,9 +877,19 @@ function Get-ClusterAndSqlInfo {
             } | Select-Object -First 1
 
             if ($netNameRes) {
-                $listenerName = Get-ClusterParameter -InputObject $netNameRes -Name Name -ErrorAction SilentlyContinue |
+                $candidate = Get-ClusterParameter -InputObject $netNameRes -Name Name -ErrorAction SilentlyContinue |
                     Select-Object -ExpandProperty Value -ErrorAction SilentlyContinue
-                if (-not $listenerName) { $listenerName = $roleName }
+                if (-not $candidate) { $candidate = $roleName }
+
+                # Nie einen Node oder den Cluster selbst als Listener übernehmen: ist keine AG-Rolle
+                # im Cluster, bleiben Listener-Name/-IP leer (manuell eintragen) statt falsch gefüllt.
+                $notListener = @(@($nodes) + $info['ClusterName'] | ForEach-Object { "$_".Split('.')[0].Trim().ToLowerInvariant() } | Where-Object { $_ })
+                if ($notListener -contains "$candidate".Split('.')[0].Trim().ToLowerInvariant() -or
+                    $notListener -contains $roleName.Split('.')[0].ToLowerInvariant()) {
+                    Write-RtfInfo -Rtb $Rtb -Msg "  Rolle '$roleName' (Netzwerkname '$candidate') ist ein Node bzw. der Cluster, kein Listener – übersprungen."
+                    continue
+                }
+                $listenerName = $candidate
 
                 $ipRes = Get-ClusterResource | Where-Object {
                     $_.OwnerGroup -eq $roleName -and $_.ResourceType -like '*IP Address*'
@@ -1516,10 +1526,22 @@ function Enable-SqlHadr {
     param($Node, $SqlCred, [System.Windows.Forms.RichTextBox]$Rtb)
     $parts    = Get-SqlInstanceParts $Node.SqlInstance
     $hostName = if ($Node.Hostname) { $Node.Hostname } else { ($Node.SqlInstance -split '\\')[0] }
-    Set-SqlInstanceRegDword -SqlInstance $Node.SqlInstance -SubKey 'Software\Microsoft\MSSQLServer\MSSQLServer\HADR' `
-        -Name 'HADR_Enabled' -Value 1 -SqlCred $SqlCred | Out-Null
-    Write-RtfInfo -Rtb $Rtb -Msg "  $($Node.SqlInstance): HADR_Enabled = 1 gesetzt, Dienst-Neustart ($($parts.Service)) ..."
-    Restart-SqlService -ComputerName $hostName -ServiceName $parts.Service -Rtb $Rtb
+    try {
+        Set-SqlInstanceRegDword -SqlInstance $Node.SqlInstance -SubKey 'Software\Microsoft\MSSQLServer\MSSQLServer\HADR' `
+            -Name 'HADR_Enabled' -Value 1 -SqlCred $SqlCred | Out-Null
+        Write-RtfInfo -Rtb $Rtb -Msg "  $($Node.SqlInstance): HADR_Enabled = 1 gesetzt, Dienst-Neustart ($($parts.Service)) ..."
+        Restart-SqlService -ComputerName $hostName -ServiceName $parts.Service -Rtb $Rtb
+    } catch {
+        # Zugriff verweigert (Fehler 5) o. ä.: der Weg über Registry/Dienststeuerung klappt nicht
+        # in jeder Umgebung. Fallback wie manuell: dbatools (SQL-WMI-Provider + Dienst-Neustart).
+        $nativeErr = $_
+        Write-RtfWarn -Rtb $Rtb -Msg "  $($Node.SqlInstance): HADR-Aktivierung (Registry/Dienststeuerung) fehlgeschlagen – $nativeErr. Fallback: dbatools Enable-DbaAgHadr ..."
+        try {
+            Enable-DbaAgHadr -SqlInstance $Node.SqlInstance -Force -EnableException -Confirm:$false | Out-Null
+        } catch {
+            throw "HADR-Aktivierung fehlgeschlagen (Registry/Dienststeuerung: $nativeErr | dbatools: $_)"
+        }
+    }
     if (-not (Wait-SqlInstanceReady -SqlInstance $Node.SqlInstance -SqlCred $SqlCred)) {
         throw "SQL Server nach 2 Minuten noch nicht erreichbar"
     }

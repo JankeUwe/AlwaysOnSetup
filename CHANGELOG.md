@@ -6,6 +6,18 @@
 
 - `Install-Script AlwaysOnSetup`. Added the PSScriptInfo header to AlwaysOnSetup.ps1; README mentions the gallery install.
 
+## [1.3.13] — 2026-12-02
+
+### Listener default and HADR enable fallback
+
+- **Listener name/IP from the wrong role:** without an AG role in the cluster, the tool could take
+  name and IP from a role whose network name is a node or the cluster itself. Such roles are now
+  skipped; listener name and IP stay empty and must be entered manually.
+- **Enable HADR, error 5 (access denied):** when setting `HADR_Enabled` in the registry or restarting
+  the service through the service control manager fails, the tool falls back to dbatools
+  `Enable-DbaAgHadr -Force`. If both fail, the message contains both errors.
+- Not tested live (no WSFC/AD in the lab); syntax and BOM checked only.
+
 ## [1.3.12] — 2026-12-02
 
 ### Use the AD object prepared by the AD team
