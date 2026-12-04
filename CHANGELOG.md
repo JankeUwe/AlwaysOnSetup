@@ -1,6 +1,15 @@
 # AlwaysOnSetup — Changelog
 
-## [Unreleased]
+## [1.3.14] — 2026-12-04
+
+### Save Log crashed immediately
+
+- **Save Log:** clicking the button threw "Filter string you provided is not valid". The translation
+  keys `SaveDialogFilter` and `SaveDialogFileName` were missing in both languages, so the dialog got
+  the placeholder `[SaveDialogFilter]` as its filter. Both keys added (RTF, TXT, all files; default
+  name `AlwaysOnSetup_<timestamp>.rtf`).
+- **Startup banner:** the missing key `AppVersion` showed `[AppVersion]` in the log instead of the version.
+- All `T '<Key>'` calls checked against the DE and EN tables; no other keys missing.
 
 ### Published on the PowerShell Gallery
 
