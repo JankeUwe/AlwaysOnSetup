@@ -344,6 +344,11 @@
     <td>AD-Team: Computerobjekt aktivieren oder löschen, Cluster-Konto (CNO) braucht Rechte darauf; danach Tool erneut starten oder das im Protokoll ausgegebene <code>ADD LISTENER</code> ausführen</td>
   </tr>
   <tr>
+    <td>Listener scheitert, obwohl das AD-Team Name und IP vorbereitet hat; im Cluster gibt es eine Rolle mit dem Listener-Namen ohne AG</td>
+    <td>Zum AD-Computerobjekt wurde zusätzlich ein Client Access Point im Cluster angelegt. Er hält Name und IP, <code>ADD LISTENER</code> kann den Netzwerknamen nicht in der AG-Rolle anlegen. Löschen des CAP deaktiviert das AD-Objekt (danach <code>0x533</code>).</td>
+    <td>Ab 1.3.17 meldet die Vorabprüfung diesen Fall ausdrücklich. Für einen Listener nur das AD-Computerobjekt anlegen, keinen CAP. Vorhandenen CAP nach Absprache löschen, AD-Team aktiviert das Objekt und gibt dem Cluster-Konto Vollzugriff, dann Tool erneut starten.</td>
+  </tr>
+  <tr>
     <td>WSFC-Fehler <code>5894</code> „Es konnte kein übereinstimmendes Clusternetzwerk für die angegebene IP-Adresse gefunden werden“</td>
     <td>Listener-IP liegt in keinem Cluster-Netz, oder die Subnetzmaske passt nicht (z.B. <code>Add-DbaAgListener</code> ohne <code>-SubnetMask</code> nimmt 255.255.255.0, das Netz ist aber /26)</td>
     <td>Seit 1.3.15 von der Vorabprüfung abgefangen, sie nennt die richtige Maske. Prüfen mit <code>Get-ClusterNetwork | ft Name, Address, AddressMask, Role</code></td>

@@ -1,5 +1,20 @@
 # AlwaysOnSetup — Changelog
 
+## [1.3.17] — 2026-12-04
+
+### Pre-flight names the client access point case
+
+- If the listener name already exists in the cluster as a client access point (role with network name,
+  no availability group), the pre-flight check now says so: SQL Server creates the network name itself
+  during ADD LISTENER, so the listener needs only the AD computer object, no CAP. The message gives the
+  steps: delete the role after agreement (the tool never deletes it), the AD team re-enables the object
+  that the cluster disables on deletion and grants the cluster account full control, then re-run.
+  Before, the message asked for "a free listener name", which was wrong when the CAP carried the
+  prepared name. The CAP's IP is named in the same message (no separate 5057 line).
+- Listener name owned by another availability group: own message ("belongs to AG ...").
+- Suspected cause in a customer case, confirmed only together with the AD team, not reproduced
+  (no WSFC in the lab). Tested on PS 5.1 with mocked cluster cmdlets (15 pre-flight cases).
+
 ## [1.3.16] — 2026-12-04
 
 ### Listener IP from DNS

@@ -1,6 +1,6 @@
 ﻿#Requires -RunAsAdministrator
 <#PSScriptInfo
-.VERSION 1.3.16
+.VERSION 1.3.17
 .GUID 3b8e5f2a-6c41-4d7e-9a53-1f0d8c2e7b64
 .AUTHOR Uwe Janke
 .COMPANYNAME dtcSoftware
@@ -70,7 +70,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 # Script-Version (für Log-Ausgabe)
 # ---------------------------------------------------------------------------
-$script:Version = '1.3.16'
+$script:Version = '1.3.17'
 
 # ---------------------------------------------------------------------------
 # Assemblies laden
@@ -1818,9 +1818,22 @@ function Test-AgPreflightRule {
 
     foreach ($role in @($State.Roles)) {
         if ($role.Name -eq $agName -and $role.IsAg) { continue }   # eigene AG (Wiederholungslauf)
+        $holdsName = @($role.DnsNames | ForEach-Object { Get-ShortHostName $_ }) -contains $lsnShort -and $reserved -notcontains $lsnShort
+        if ($holdsName -and -not $role.IsAg) {
+            # Client Access Point mit dem Listener-Namen: typisch, wenn zum vorbereiteten AD-Objekt
+            # zusätzlich ein CAP im Cluster angelegt wurde. SQL legt den Netzwerknamen beim
+            # ADD LISTENER selbst in der AG-Rolle an; solange der CAP Name/IP hält, scheitert das.
+            $capIps = if (@($role.IPs).Count -gt 0) { "IP $(@($role.IPs) -join ', ')" } else { 'ohne IP' }
+            $problems.Add("Der Listener-Name '$lsnName' ist bereits als Client Access Point im Cluster angelegt (Rolle '$($role.Name)', $capIps, keine Availability Group). " +
+                "SQL Server legt den Netzwerknamen beim ADD LISTENER selbst an; für den Listener darf es nur das AD-Computerobjekt geben, keinen Client Access Point. " +
+                "Vorgehen: 1) Rolle '$($role.Name)' nach Absprache im Failovercluster-Manager löschen (das Tool löscht sie nicht). " +
+                "2) Dabei deaktiviert der Cluster das AD-Objekt '$lsnName': AD-Team aktiviert es wieder und gibt dem Cluster-Konto '$($State.ClusterName)`$' Vollzugriff. " +
+                "3) Tool erneut starten.")
+            continue   # IP des CAP ist in dieser Meldung schon genannt
+        }
         if ($role.Name -eq $agName) { continue }                   # oben schon gemeldet
-        if (@($role.DnsNames | ForEach-Object { Get-ShortHostName $_ }) -contains $lsnShort -and $reserved -notcontains $lsnShort) {
-            $problems.Add("Listener-Name '$lsnName' gehört bereits zur Cluster-Rolle '$($role.Name)'. Den vom AD-Team vorbereiteten, freien Listener-Namen eintragen.")
+        if ($holdsName) {
+            $problems.Add("Listener-Name '$lsnName' gehört bereits zur Availability Group '$($role.Name)'. Für die neue AG einen eigenen, vom AD-Team vorbereiteten Listener-Namen eintragen.")
         }
         if (@($role.IPs) -contains $lsnIp) {
             $problems.Add("Listener-IP $lsnIp gehört bereits zur Cluster-Rolle '$($role.Name)' (sonst WSFC-Fehler 5057). Die vom AD-/Netzwerk-Team vergebene, freie IP eintragen.")
