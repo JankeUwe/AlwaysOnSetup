@@ -1,5 +1,31 @@
 # AlwaysOnSetup — Changelog
 
+## [1.3.15] — 2026-12-04
+
+### Safer listener and AG name handling
+
+Real case: the cluster held two client access points (network name + IP, no availability group). The
+tool took the first one as listener and AG name; a later run would have offered to delete that foreign
+role as an "orphan" and so disabled its AD object.
+
+- **Detection:** only cluster roles that contain an availability group resource are used as listener
+  source. Roles without one are logged as occupied (name and IP) and skipped; AG name and listener then
+  stay empty for manual entry. Without a detected listener, the subnet mask comes from the cluster's
+  only client network instead of the 255.255.255.0 fallback.
+- **Pre-flight check on OK, before any change:** setup does not start (nothing is changed) when
+  - a cluster role with the AG name exists but holds no availability group,
+  - AG or listener name is a node or the cluster name,
+  - listener name or IP already belongs to another cluster role (WSFC error 5057),
+  - the listener IP lies in no cluster network, the network is not open to clients, or the subnet mask
+    differs from the network's mask (WSFC error 5894; the message names the right mask),
+  - the listener IP answers ping without belonging to a cluster role,
+  - the listener's AD computer object is disabled (0x533; the message says what the AD team must do).
+  A re-run where the AG's own role already owns the listener passes.
+- **Step 6:** an existing WSFC role with the AG name is only treated as a leftover (and offered for
+  deletion) when it contains an availability group resource; otherwise the step stops.
+- Tested on PS 5.1 with mocked cluster cmdlets (12 cases, including this cluster layout). Not tested on
+  a real WSFC (no cluster/AD in the lab).
+
 ## [1.3.14] — 2026-12-04
 
 ### Save Log crashed immediately

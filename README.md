@@ -10,7 +10,8 @@ Features
 Automatic Cluster Discovery: Reads cluster and SQL Server information automatically and displays it in the PropertyGrid
 Kerberos/SQL Auth Fallback: Uses Windows authentication only when the remote nodes authenticate over Kerberos; with NTLM only (missing SPNs) or `Setup-Authentifizierung = SQL-Login` it creates a temporary SQL login itself and runs the setup with it
 Temporary Login Management: Creates random SQL login, displays T-SQL block for manual execution, automatically removes login after completion
-WSFC Cleanup: Removes orphaned WSFC group entries
+WSFC Cleanup: Removes orphaned WSFC group entries (only roles that contain an availability group; foreign roles are never deleted)
+Pre-flight Check: Before any change, checks AG name, listener name, IP and subnet mask against the cluster (foreign roles, IP in use, wrong cluster network or mask, disabled AD object) and stops with a clear message instead of failing halfway
 SPN Validation: Generates AD team request file with required setspn commands
 Cluster Settings Backup: Backs up cluster settings before each change
 Backup Preference: Primary (default) / Secondary; selectable only on SQL Server 2025, fixed to Primary on 2022 and older

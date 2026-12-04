@@ -1,6 +1,6 @@
 ﻿#Requires -RunAsAdministrator
 <#PSScriptInfo
-.VERSION 1.3.14
+.VERSION 1.3.15
 .GUID 3b8e5f2a-6c41-4d7e-9a53-1f0d8c2e7b64
 .AUTHOR Uwe Janke
 .COMPANYNAME dtcSoftware
@@ -70,7 +70,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 # Script-Version (für Log-Ausgabe)
 # ---------------------------------------------------------------------------
-$script:Version = '1.3.14'
+$script:Version = '1.3.15'
 
 # ---------------------------------------------------------------------------
 # Assemblies laden
@@ -327,6 +327,8 @@ $script:LangStrings = @{
         'MsgListenerPortInvalid'             = 'Listener-Port muss zwischen 1 und 65535 liegen.'
         'MsgListenerIsClusterName'           = 'Listener-Name darf nicht der Cluster-Name sein. Bitte eigenen Listener-Namen und eine freie IP eintragen.'
         'MsgListenerSubnetInvalid'           = 'Bitte eine gueltige Subnetzmaske eingeben (z.B. 255.255.255.0).'
+        'MsgPreflightFailed'                 = "Die Vorabprüfung hat Probleme gefunden. Das Setup wurde NICHT gestartet, es wurde nichts geändert.`r`n`r`n{0}"
+        'MsgTitlePreflight'                  = 'AlwaysOnSetup – Vorabprüfung'
         'BtnReset'                           = 'Zuruecksetzen'
         'BtnResetTooltip'                    = 'AG-Name und Listener-Daten auf erkannte Werte zuruecksetzen'
         'InfoResetDone'                      = 'AG-Name und Listener-Daten zurueckgesetzt.'
@@ -583,6 +585,8 @@ $script:LangStrings = @{
         'MsgListenerPortInvalid'             = 'Listener port must be between 1 and 65535.'
         'MsgListenerIsClusterName'           = 'Listener name must not be the cluster name. Please enter a separate listener name and a free IP.'
         'MsgListenerSubnetInvalid'           = 'Please enter a valid subnet mask (e.g. 255.255.255.0).'
+        'MsgPreflightFailed'                 = "The pre-flight check found problems. Setup was NOT started and nothing was changed.`r`n`r`n{0}"
+        'MsgTitlePreflight'                  = 'AlwaysOnSetup – pre-flight check'
         'BtnReset'                           = 'Reset'
         'BtnResetTooltip'                    = 'Reset AG name and listener settings to detected values'
         'InfoResetDone'                      = 'AG name and listener settings reset to detected values.'
@@ -866,7 +870,16 @@ function Get-ClusterAndSqlInfo {
         $roles = Get-ClusterGroup
         Write-RtfInfo -Rtb $Rtb -Msg "Cluster-Rollen: $(($roles | Select-Object -ExpandProperty Name) -join ', ')"
 
-        # Listener-Rolle: erste Rolle mit Netzwerkname-Ressource
+        # Nur Rollen mit echter AG-Ressource kommen als Listener-Quelle in Frage. Reine Client
+        # Access Points (Netzwerkname + IP ohne AG) gehören nicht zu diesem Setup: ihr Name und
+        # ihre IP sind belegt; sie als Listener/AG-Name zu übernehmen, würde die fremde Rolle
+        # später als "verwaist" zum Löschen anbieten.
+        $allResources = @(Get-ClusterResource -ErrorAction SilentlyContinue)
+        $agRoleNames  = @($allResources |
+            Where-Object { (Get-ClusterObjectName $_.ResourceType) -eq 'SQL Server Availability Group' } |
+            ForEach-Object { Get-ClusterObjectName $_.OwnerGroup } | Sort-Object -Unique)
+
+        # Listener-Rolle: erste AG-Rolle mit Netzwerkname-Ressource
         foreach ($role in $roles) {
             $roleName = $role.Name.Trim()  # Trim cluster role names to avoid sync issues
 
@@ -893,6 +906,14 @@ function Get-ClusterAndSqlInfo {
                 if ($notListener -contains "$candidate".Split('.')[0].Trim().ToLowerInvariant() -or
                     $notListener -contains $roleName.Split('.')[0].ToLowerInvariant()) {
                     Write-RtfInfo -Rtb $Rtb -Msg "  Rolle '$roleName' (Netzwerkname '$candidate') ist ein Node bzw. der Cluster, kein Listener – übersprungen."
+                    continue
+                }
+                if ($agRoleNames -notcontains $roleName) {
+                    $capIps = @($allResources |
+                        Where-Object { (Get-ClusterObjectName $_.OwnerGroup) -eq $roleName -and (Get-ClusterObjectName $_.ResourceType) -eq 'IP Address' } |
+                        ForEach-Object { (Get-ClusterParameter -InputObject $_ -Name Address -ErrorAction SilentlyContinue).Value } |
+                        Where-Object { $_ })
+                    Write-RtfWarn -Rtb $Rtb -Msg "  Rolle '$roleName' (Netzwerkname '$candidate', IP $($capIps -join ', ')) enthält keine Availability Group – Name und IP sind belegt, nicht als Listener übernommen."
                     continue
                 }
                 $listenerName = $candidate
@@ -927,7 +948,15 @@ function Get-ClusterAndSqlInfo {
             }
         }
         if (-not $listenerName) {
-            Write-RtfWarn -Rtb $Rtb -Msg "Keine Cluster-Rolle mit Netzwerkname gefunden. Listener-Name, Listener-IP, Port, Subnetzmaske und AG-Name muessen manuell eingetragen werden!"
+            Write-RtfWarn -Rtb $Rtb -Msg "Keine AG-Rolle mit Listener gefunden. AG-Name, Listener-Name und Listener-IP (vom AD-Team) muessen manuell eingetragen werden!"
+            # Maske nicht raten: aus dem einzigen Client-Netz des Clusters übernehmen
+            $clientNets = @(Get-ClusterNetwork -ErrorAction SilentlyContinue | Where-Object { [int]$_.Role -band 2 })
+            if ($clientNets.Count -eq 1) {
+                $listenerMask = "$($clientNets[0].AddressMask)".Trim()
+                Write-RtfInfo -Rtb $Rtb -Msg "  Subnetzmaske aus dem Cluster-Netz $($clientNets[0].Address)/$listenerMask übernommen."
+            } elseif ($clientNets.Count -gt 1) {
+                Write-RtfWarn -Rtb $Rtb -Msg "  Mehrere Client-Netze im Cluster ($(($clientNets | ForEach-Object { "$($_.Address)/$($_.AddressMask)" }) -join ', ')): Subnetzmaske passend zur Listener-IP eintragen."
+            }
         }
         Write-RtfInfo -Rtb $Rtb -Msg "Listener-Name: $listenerName  |  IP: $listenerIP  |  Port: $listenerPort  |  Maske: $listenerMask"
     } catch {
@@ -1622,6 +1651,162 @@ function Write-VcoDisabledHint {
     $script:vcoToEnable = @(@($script:vcoToEnable) + $n | Sort-Object -Unique)
     Write-RtfWarn -Rtb $Rtb -Msg "  AD-Team: Computerobjekt(e) $($n -join ', ') aktivieren oder löschen. Das Cluster-Konto '$cno`$' braucht Vollzugriff darauf (bzw. 'Computerobjekte erstellen' in der OU)."
     Write-RtfWarn -Rtb $Rtb -Msg "  Grund: Beim Entfernen der Cluster-Ressource deaktiviert der Cluster das AD-Objekt; ein Listener mit diesem Namen scheitert sonst mit 0x533."
+}
+
+# ---------------------------------------------------------------------------
+# Vorabprüfung vor jeder Änderung: AG-Name, Listener-Name/-IP/-Maske gegen den Cluster
+# ---------------------------------------------------------------------------
+function ConvertTo-IPv4Number {
+    param([string]$Address)
+    $bytes = ([System.Net.IPAddress]::Parse($Address.Trim())).GetAddressBytes()
+    [Array]::Reverse($bytes)
+    return [int64][BitConverter]::ToUInt32($bytes, 0)
+}
+
+function Test-IPv4InSubnet {
+    # $true, wenn $Address im Netz $Network/$Mask liegt
+    param([string]$Address, [string]$Network, [string]$Mask)
+    try {
+        $maskNum = ConvertTo-IPv4Number $Mask
+        return ((ConvertTo-IPv4Number $Address) -band $maskNum) -eq ((ConvertTo-IPv4Number $Network) -band $maskNum)
+    } catch { return $false }
+}
+
+function Get-ShortHostName {
+    param([string]$HostName)
+    return "$HostName".Split('.')[0].Trim().ToLowerInvariant()
+}
+
+function Get-ClusterNetworkRoleText {
+    param([int]$Role)
+    switch ($Role) { 0 { 'None' } 1 { 'ClusterOnly' } 2 { 'ClientOnly' } 3 { 'ClusterAndClient' } default { "$Role" } }
+}
+
+function Get-ClusterObjectName {
+    # OwnerGroup/ResourceType sind je nach Version Objekt oder String
+    param($Value)
+    if ($null -eq $Value) { return '' }
+    if ($Value -isnot [string] -and $Value.PSObject.Properties['Name']) { return "$($Value.Name)".Trim() }
+    return "$Value".Trim()
+}
+
+function Get-AgPreflightClusterState {
+    # Liest Cluster, Nodes, Netze und alle Rollen (mit AG-Kennung, Netzwerknamen, IPs). Nur lesend.
+    $state = @{ ClusterName = ''; Nodes = @(); Networks = @(); Roles = @(); IpResponds = $false; AdStatus = 'unknown' }
+    $state.ClusterName = "$((Get-Cluster -ErrorAction Stop).Name)".Trim()
+    $state.Nodes       = @(Get-ClusterNode -ErrorAction Stop | ForEach-Object { "$($_.Name)".Trim() })
+    $state.Networks    = @(Get-ClusterNetwork -ErrorAction Stop | ForEach-Object {
+        [pscustomobject]@{ Name = "$($_.Name)"; Address = "$($_.Address)".Trim(); Mask = "$($_.AddressMask)".Trim(); Role = [int]$_.Role }
+    })
+    $roleMap = @{}
+    foreach ($grp in @(Get-ClusterGroup -ErrorAction Stop)) {
+        $gn = Get-ClusterObjectName $grp
+        $roleMap[$gn] = [pscustomobject]@{ Name = $gn; IsAg = $false; DnsNames = @(); IPs = @() }
+    }
+    foreach ($res in @(Get-ClusterResource -ErrorAction Stop)) {
+        $gn = Get-ClusterObjectName $res.OwnerGroup
+        if (-not $roleMap.ContainsKey($gn)) { $roleMap[$gn] = [pscustomobject]@{ Name = $gn; IsAg = $false; DnsNames = @(); IPs = @() } }
+        $role = $roleMap[$gn]
+        switch (Get-ClusterObjectName $res.ResourceType) {
+            'SQL Server Availability Group' { $role.IsAg = $true }
+            'Network Name' {
+                $dns = (Get-ClusterParameter -InputObject $res -Name DnsName -ErrorAction SilentlyContinue).Value
+                if (-not $dns) { $dns = "$($res.Name)" }
+                $role.DnsNames = @($role.DnsNames) + "$dns".Trim()
+            }
+            'IP Address' {
+                $addr = (Get-ClusterParameter -InputObject $res -Name Address -ErrorAction SilentlyContinue).Value
+                if ($addr) { $role.IPs = @($role.IPs) + "$addr".Trim() }
+            }
+        }
+    }
+    $state.Roles = @($roleMap.Values)
+    return $state
+}
+
+function Test-AgPreflightRule {
+    # Reine Regelprüfung (kein Cluster-/Netzzugriff): gibt die blockierenden Fehler zurück.
+    param($Config, [hashtable]$State)
+    $problems = [System.Collections.Generic.List[string]]::new()
+    $agName   = "$($Config.AGName)".Trim()
+    $lsnName  = "$($Config.ListenerName)".Trim()
+    $lsnIp    = "$($Config.ListenerIP)".Trim()
+    $lsnMask  = "$($Config.ListenerSubnetMask)".Trim()
+    $lsnShort = Get-ShortHostName $lsnName
+
+    $reserved = @(@($State.Nodes) + $State.ClusterName | ForEach-Object { Get-ShortHostName $_ } | Where-Object { $_ })
+    if ($reserved -contains (Get-ShortHostName $agName)) {
+        $problems.Add("AG-Name '$agName' ist ein Node bzw. der Clustername. Eigenen AG-Namen eintragen.")
+    }
+    if ($reserved -contains $lsnShort) {
+        $problems.Add("Listener-Name '$lsnName' ist ein Node bzw. der Clustername. Den vom AD-Team vorbereiteten Listener-Namen eintragen.")
+    }
+
+    $ownRole = @($State.Roles | Where-Object { $_.Name -eq $agName }) | Select-Object -First 1
+    if ($ownRole -and -not $ownRole.IsAg) {
+        $problems.Add("Im Cluster gibt es schon eine Rolle '$agName', aber ohne Availability Group (Netzwerkname: $(@($ownRole.DnsNames) -join ', '); IP: $(@($ownRole.IPs) -join ', ')). Sie gehört nicht zu diesem Setup und wird nicht angefasst: anderen AG-Namen eintragen.")
+    }
+
+    foreach ($role in @($State.Roles)) {
+        if ($role.Name -eq $agName -and $role.IsAg) { continue }   # eigene AG (Wiederholungslauf)
+        if ($role.Name -eq $agName) { continue }                   # oben schon gemeldet
+        if (@($role.DnsNames | ForEach-Object { Get-ShortHostName $_ }) -contains $lsnShort -and $reserved -notcontains $lsnShort) {
+            $problems.Add("Listener-Name '$lsnName' gehört bereits zur Cluster-Rolle '$($role.Name)'. Den vom AD-Team vorbereiteten, freien Listener-Namen eintragen.")
+        }
+        if (@($role.IPs) -contains $lsnIp) {
+            $problems.Add("Listener-IP $lsnIp gehört bereits zur Cluster-Rolle '$($role.Name)' (sonst WSFC-Fehler 5057). Die vom AD-/Netzwerk-Team vergebene, freie IP eintragen.")
+        }
+    }
+
+    $netList = (@($State.Networks) | ForEach-Object { "$($_.Address)/$($_.Mask) ($(Get-ClusterNetworkRoleText $_.Role))" }) -join ', '
+    $hit = @($State.Networks | Where-Object { Test-IPv4InSubnet $lsnIp $_.Address $_.Mask }) | Select-Object -First 1
+    if (-not $hit) {
+        $problems.Add("Listener-IP $lsnIp liegt in keinem Cluster-Netz (vorhanden: $netList). Der Cluster lehnt den Listener sonst mit WSFC-Fehler 5894 ab. IP mit dem Netzwerk-Team klären.")
+    } else {
+        if (-not ($hit.Role -band 2)) {
+            $problems.Add("Cluster-Netz $($hit.Address)/$($hit.Mask) ist nicht für Clients freigegeben (Role $(Get-ClusterNetworkRoleText $hit.Role)). Ein Listener ist dort nicht möglich: Cluster-Team fragen.")
+        }
+        if ($lsnMask -ne $hit.Mask) {
+            $problems.Add("Subnetzmaske $lsnMask passt nicht zum Cluster-Netz $($hit.Address)/$($hit.Mask). Richtig ist $($hit.Mask) (sonst WSFC-Fehler 5894).")
+        }
+    }
+
+    if ($State.IpResponds) {
+        $problems.Add("Listener-IP $lsnIp antwortet auf Ping, gehört aber zu keiner Cluster-Rolle: die IP ist im Netz schon belegt. Freie IP beim Netzwerk-Team anfordern.")
+    }
+
+    $ownListener = $ownRole -and $ownRole.IsAg -and (@($ownRole.DnsNames | ForEach-Object { Get-ShortHostName $_ }) -contains $lsnShort)
+    if ($State.AdStatus -eq 'disabled' -and -not $ownListener) {
+        $problems.Add("AD-Computerobjekt '$lsnName' ist deaktiviert. AD-Team: Objekt aktivieren und dem Cluster-Konto '$($State.ClusterName)`$' Vollzugriff darauf geben. Sonst wird die AG angelegt, der Listener scheitert aber mit 0x533.")
+    }
+    return $problems.ToArray()
+}
+
+function Invoke-AgSetupPreflight {
+    # Läuft beim Klick auf OK, bevor irgendetwas geändert wird. Gibt die blockierenden Fehler zurück.
+    param($Config, [System.Windows.Forms.RichTextBox]$Rtb)
+    Write-RtfSection -Rtb $Rtb -Msg 'Vorabprüfung: AG-Name, Listener-Name, -IP und -Maske gegen den Cluster'
+    try {
+        $state = Get-AgPreflightClusterState
+    } catch {
+        $msg = "Cluster nicht lesbar, Vorabprüfung nicht möglich: $($_.Exception.Message)"
+        Write-RtfError -Rtb $Rtb -Msg "  $msg"
+        return $msg
+    }
+    $lsnIp   = "$($Config.ListenerIP)".Trim()
+    $ipOwned = @($state.Roles | Where-Object { @($_.IPs) -contains $lsnIp }).Count -gt 0
+    if (-not $ipOwned) {
+        $state.IpResponds = [bool](Test-Connection -ComputerName $lsnIp -Count 1 -Quiet -ErrorAction SilentlyContinue)
+    }
+    $state.AdStatus = Test-ListenerAdObject -Name "$($Config.ListenerName)".Trim() -Rtb $Rtb
+    $problems = @(Test-AgPreflightRule -Config $Config -State $state)
+    if ($problems.Count -eq 0) {
+        Write-RtfSuccess -Rtb $Rtb -Msg "  Vorabprüfung bestanden: AG '$($Config.AGName)', Listener '$($Config.ListenerName)' $lsnIp/$($Config.ListenerSubnetMask)."
+    } else {
+        foreach ($p in $problems) { Write-RtfError -Rtb $Rtb -Msg "  $p" }
+        Write-RtfError -Rtb $Rtb -Msg "  Setup NICHT gestartet, es wurde nichts geändert."
+    }
+    return $problems
 }
 
 function Test-ListenerAdObject {
@@ -2606,6 +2791,15 @@ CREATE ENDPOINT [HADR_Endpoint]
             # dann CREATE AVAILABILITY GROUP neu anlegen.
             $wsfcGroup = Get-ClusterGroup -Name $agName -ErrorAction SilentlyContinue
             if ($wsfcGroup) {
+                # Nur ein Rest eines fehlgeschlagenen CREATE AVAILABILITY GROUP enthält eine
+                # AG-Ressource. Eine Rolle ohne AG-Ressource (z.B. ein vorbereiteter Client Access
+                # Point) gehört jemand anderem und wird nie gelöscht.
+                $groupHasAg = @(Get-ClusterResource -ErrorAction SilentlyContinue | Where-Object {
+                    (Get-ClusterObjectName $_.OwnerGroup) -eq $agName -and
+                    (Get-ClusterObjectName $_.ResourceType) -eq 'SQL Server Availability Group' }).Count -gt 0
+                if (-not $groupHasAg) {
+                    throw "Im Cluster gibt es schon eine Rolle '$agName' ohne Availability Group. Sie gehört nicht zu diesem Setup und wird nicht gelöscht: anderen AG-Namen eintragen."
+                }
                 Write-RtfWarn -Rtb $Rtb -Msg "  Verwaiste WSFC-Gruppe '$agName' gefunden."
 
                 # Enthält sie Netzwerknamen, deaktiviert der Cluster beim Löschen deren
@@ -3612,6 +3806,15 @@ $btnOK.Add_Click({
     }
     if (-not (Test-IPv4Address $script:agConfig.ListenerSubnetMask)) {
         [System.Windows.Forms.MessageBox]::Show((T 'MsgListenerSubnetInvalid'), (T 'MsgTitleError'), 'OK', 'Error') | Out-Null
+        return
+    }
+    if ($script:agConfig.AGName) { $script:agConfig.AGName = $script:agConfig.AGName.Trim() }
+    # Vorabprüfung gegen den Cluster: bei jedem Fehler wird nichts gestartet und nichts geändert
+    $preflightProblems = @(Invoke-AgSetupPreflight -Config $script:agConfig -Rtb $rtfBox)
+    if ($preflightProblems.Count -gt 0) {
+        [System.Windows.Forms.MessageBox]::Show(
+            (T 'MsgPreflightFailed' -f ($preflightProblems -join "`r`n`r`n")),
+            (T 'MsgTitlePreflight'), 'OK', 'Error') | Out-Null
         return
     }
     # Passwort nur prüfen wenn das Konto gegenüber dem Original geändert wurde
