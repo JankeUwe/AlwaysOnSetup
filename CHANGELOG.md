@@ -1,5 +1,20 @@
 # AlwaysOnSetup — Changelog
 
+## [1.3.16] — 2026-12-04
+
+### Listener IP from DNS
+
+- **Entering the listener name** resolves it in DNS. If an IPv4 address lies in a client network of
+  the cluster, the tool fills listener IP and subnet mask (mask from that cluster network).
+- A manually entered IP is never overwritten; if DNS points elsewhere, the log warns. An IP the tool
+  set itself (from DNS or from the detected AG role) is replaced when the name changes, and removed
+  when the new name has no DNS entry, so no IP of the previous name stays behind.
+- No DNS entry or an address outside the cluster networks: nothing is filled, the log says so.
+- Pre-flight check: if the DNS entry of the listener points to another IP than entered, the log shows
+  a note (no stop; the cluster updates the record when it has the rights).
+- Tested on PS 5.1: real DNS lookup (localhost, unknown name) and the fill rules with mocked DNS and
+  cluster networks (12 cases); the pre-flight cases still pass. GUI not clicked through, no WSFC in the lab.
+
 ## [1.3.15] — 2026-12-04
 
 ### Safer listener and AG name handling

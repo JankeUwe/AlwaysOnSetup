@@ -11,6 +11,7 @@ Automatic Cluster Discovery: Reads cluster and SQL Server information automatica
 Kerberos/SQL Auth Fallback: Uses Windows authentication only when the remote nodes authenticate over Kerberos; with NTLM only (missing SPNs) or `Setup-Authentifizierung = SQL-Login` it creates a temporary SQL login itself and runs the setup with it
 Temporary Login Management: Creates random SQL login, displays T-SQL block for manual execution, automatically removes login after completion
 WSFC Cleanup: Removes orphaned WSFC group entries (only roles that contain an availability group; foreign roles are never deleted)
+Listener IP from DNS: Entering the listener name resolves it in DNS and fills listener IP and subnet mask when the address lies in a client network of the cluster (a manually entered IP is never overwritten)
 Pre-flight Check: Before any change, checks AG name, listener name, IP and subnet mask against the cluster (foreign roles, IP in use, wrong cluster network or mask, disabled AD object) and stops with a clear message instead of failing halfway
 SPN Validation: Generates AD team request file with required setspn commands
 Cluster Settings Backup: Backs up cluster settings before each change

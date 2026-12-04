@@ -1,6 +1,6 @@
 ﻿#Requires -RunAsAdministrator
 <#PSScriptInfo
-.VERSION 1.3.15
+.VERSION 1.3.16
 .GUID 3b8e5f2a-6c41-4d7e-9a53-1f0d8c2e7b64
 .AUTHOR Uwe Janke
 .COMPANYNAME dtcSoftware
@@ -70,7 +70,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 # Script-Version (für Log-Ausgabe)
 # ---------------------------------------------------------------------------
-$script:Version = '1.3.15'
+$script:Version = '1.3.16'
 
 # ---------------------------------------------------------------------------
 # Assemblies laden
@@ -1690,6 +1690,75 @@ function Get-ClusterObjectName {
     return "$Value".Trim()
 }
 
+function Resolve-ListenerDnsAddress {
+    # IPv4-Adressen des Listener-Namens laut DNS (leer, wenn kein Eintrag). Nur lesend.
+    param([string]$Name)
+    if (-not "$Name".Trim()) { return @() }
+    try {
+        return @([System.Net.Dns]::GetHostAddresses("$Name".Trim()) |
+            Where-Object { $_.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork } |
+            ForEach-Object { $_.IPAddressToString } | Sort-Object -Unique)
+    } catch { return @() }
+}
+
+function Get-ClusterClientNetwork {
+    # Client-fähige Cluster-Netze als einfache Objekte (Address, Mask, Role); leer bei Fehler
+    try {
+        return @(Get-ClusterNetwork -ErrorAction Stop | Where-Object { [int]$_.Role -band 2 } | ForEach-Object {
+            [pscustomobject]@{ Address = "$($_.Address)".Trim(); Mask = "$($_.AddressMask)".Trim(); Role = [int]$_.Role }
+        })
+    } catch { return @() }
+}
+
+function Select-ListenerAddress {
+    # Erste Adresse, die in einem der Netze liegt, samt Maske dieses Netzes; sonst $null. Rein.
+    param([string[]]$Addresses, [object[]]$Networks)
+    foreach ($addr in @($Addresses)) {
+        foreach ($net in @($Networks)) {
+            if (Test-IPv4InSubnet $addr $net.Address $net.Mask) {
+                return [pscustomobject]@{ IP = $addr; Mask = $net.Mask; Network = $net.Address }
+            }
+        }
+    }
+    return $null
+}
+
+function Update-ListenerIpFromDns {
+    # Listener-Name eingetragen: IP und Maske aus DNS + Cluster-Netz übernehmen. Eine von Hand
+    # eingetragene IP wird nie überschrieben, nur bei Abweichung gewarnt.
+    param($Config, [string]$AutoIP, [System.Windows.Forms.RichTextBox]$Rtb)
+    $name    = "$($Config.ListenerName)".Trim()
+    $current = "$($Config.ListenerIP)".Trim()
+    $isAuto  = $current -and $current -eq $AutoIP
+    if (-not $name) { return $AutoIP }
+    $addrs = @(Resolve-ListenerDnsAddress $name)
+    $pick  = if ($addrs.Count -gt 0) { Select-ListenerAddress -Addresses $addrs -Networks @(Get-ClusterClientNetwork) } else { $null }
+    if (-not $pick) {
+        if ($addrs.Count -eq 0) {
+            Write-RtfInfo -Rtb $Rtb -Msg "  Kein DNS-Eintrag für '$name' – Listener-IP und Maske manuell eintragen (Angabe des AD-/Netzwerk-Teams)."
+        } else {
+            Write-RtfWarn -Rtb $Rtb -Msg "  DNS: '$name' -> $($addrs -join ', '), liegt in keinem Client-Netz des Clusters – nicht übernommen. Mit dem AD-/Netzwerk-Team klären."
+        }
+        if ($isAuto) {
+            # automatisch gesetzte IP gehörte zum vorherigen Namen: nicht stehen lassen
+            $Config.ListenerIP = ''
+            Write-RtfWarn -Rtb $Rtb -Msg "  Bisher automatisch gesetzte Listener-IP $current entfernt (gehörte zum vorherigen Namen)."
+            return ''
+        }
+        return $AutoIP
+    }
+    if (-not $current -or $isAuto) {
+        $Config.ListenerIP         = $pick.IP
+        $Config.ListenerSubnetMask = $pick.Mask
+        Write-RtfSuccess -Rtb $Rtb -Msg "  Listener-IP aus DNS übernommen: '$name' -> $($pick.IP), Maske $($pick.Mask) (Cluster-Netz $($pick.Network))."
+        return $pick.IP
+    }
+    if ($current -ne $pick.IP) {
+        Write-RtfWarn -Rtb $Rtb -Msg "  DNS: '$name' -> $($pick.IP), eingetragen ist $current. Bitte prüfen, welche IP das AD-/Netzwerk-Team vergeben hat."
+    }
+    return $AutoIP
+}
+
 function Get-AgPreflightClusterState {
     # Liest Cluster, Nodes, Netze und alle Rollen (mit AG-Kennung, Netzwerknamen, IPs). Nur lesend.
     $state = @{ ClusterName = ''; Nodes = @(); Networks = @(); Roles = @(); IpResponds = $false; AdStatus = 'unknown' }
@@ -1799,6 +1868,12 @@ function Invoke-AgSetupPreflight {
         $state.IpResponds = [bool](Test-Connection -ComputerName $lsnIp -Count 1 -Quiet -ErrorAction SilentlyContinue)
     }
     $state.AdStatus = Test-ListenerAdObject -Name "$($Config.ListenerName)".Trim() -Rtb $Rtb
+    # Nur Hinweis, kein Abbruch: ein veralteter DNS-Eintrag wird vom Cluster beim Online-Schalten
+    # aktualisiert, sofern er die Rechte dazu hat.
+    $dnsAddrs = @(Resolve-ListenerDnsAddress "$($Config.ListenerName)")
+    if ($dnsAddrs.Count -gt 0 -and $dnsAddrs -notcontains $lsnIp) {
+        Write-RtfWarn -Rtb $Rtb -Msg "  Hinweis: DNS-Eintrag '$($Config.ListenerName)' zeigt auf $($dnsAddrs -join ', '), eingetragen ist $lsnIp. Bitte prüfen, welche IP vergeben ist."
+    }
     $problems = @(Test-AgPreflightRule -Config $Config -State $state)
     if ($problems.Count -eq 0) {
         Write-RtfSuccess -Rtb $Rtb -Msg "  Vorabprüfung bestanden: AG '$($Config.AGName)', Listener '$($Config.ListenerName)' $lsnIp/$($Config.ListenerSubnetMask)."
@@ -3677,6 +3752,7 @@ function Invoke-LoadData {
         $rawInfo = Get-ClusterAndSqlInfo -Rtb $rtfBox
 
         $script:rawClusterInfo = $rawInfo   # Originalwerte fuer Reset-Button
+        $script:listenerAutoIP = ''
         $script:agConfig = New-Object AgConfig
         $script:agConfig.ClusterName     = $rawInfo['ClusterName']
         $script:agConfig.ListenerName    = $rawInfo['ListenerName']
@@ -3919,6 +3995,7 @@ $tsBtnReset.Add_Click({
     $script:agConfig.ListenerPort = [int]$script:rawClusterInfo['ListenerPort']
     $script:agConfig.ListenerSubnetMask = $script:rawClusterInfo['ListenerSubnetMask']
     $propGrid.Refresh()
+    $script:listenerAutoIP = ''
     Write-RtfInfo -Rtb $rtfBox -Msg (T 'InfoResetDone')
 })
 
@@ -3928,6 +4005,12 @@ $propGrid.Add_PropertyValueChanged({
     if ($e.ChangedItem.PropertyDescriptor.Name -eq 'ServiceAccount') {
         $statusLabel.Text = T 'StatusServiceAccountChanged'
         Write-RtfWarn -Rtb $rtfBox -Msg (T 'WarnAccountValidationFailed' -f $script:agConfig.ServiceAccount)
+    }
+    if ($e.ChangedItem.PropertyDescriptor.Name -eq 'ListenerName') {
+        # Automatisch gesetzt gilt: aus DNS übernommen oder beim Einlesen aus der AG-Rolle erkannt
+        $autoIp = if ($script:listenerAutoIP) { $script:listenerAutoIP } elseif ($script:rawClusterInfo) { "$($script:rawClusterInfo['ListenerIP'])" } else { '' }
+        $script:listenerAutoIP = Update-ListenerIpFromDns -Config $script:agConfig -AutoIP $autoIp -Rtb $rtfBox
+        $propGrid.Refresh()
     }
     if ($e.ChangedItem.PropertyDescriptor.Name -eq 'ListenerIP') {
         $ip = $script:agConfig.ListenerIP
