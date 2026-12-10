@@ -1,5 +1,17 @@
 # AlwaysOnSetup — Changelog
 
+## [1.3.18] — 2026-12-10
+
+### AG owner is the service account, not the temporary login
+
+- With the SQL-login fallback, the temporary `AGSetup_*` login ran CREATE/JOIN AVAILABILITY GROUP and so became
+  the owner of the AG on every replica. The cleanup then dropped the login and left an orphaned owner (the
+  endpoint owner was already handled, the AG owner was not). After creating and joining the AG, the tool now
+  runs `ALTER AUTHORIZATION ON AVAILABILITY GROUP::[ag]` on every replica: owner is the SQL service account
+  if it exists as a login on that node, otherwise a valid sysadmin login. A failure is a warning with the
+  manual statement, not an abort.
+- Parsed under PS 5.1; not run against a real AG (no WSFC in the lab).
+
 ## [1.3.17] — 2026-12-04
 
 ### Pre-flight names the client access point case

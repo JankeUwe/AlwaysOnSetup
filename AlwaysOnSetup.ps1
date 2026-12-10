@@ -1,6 +1,6 @@
 ﻿#Requires -RunAsAdministrator
 <#PSScriptInfo
-.VERSION 1.3.17
+.VERSION 1.3.18
 .GUID 3b8e5f2a-6c41-4d7e-9a53-1f0d8c2e7b64
 .AUTHOR Uwe Janke
 .COMPANYNAME dtcSoftware
@@ -70,7 +70,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 # Script-Version (für Log-Ausgabe)
 # ---------------------------------------------------------------------------
-$script:Version = '1.3.17'
+$script:Version = '1.3.18'
 
 # ---------------------------------------------------------------------------
 # Assemblies laden
@@ -3049,6 +3049,29 @@ REPLICA ON
                     }
                 } catch {
                     Write-RtfWarn -Rtb $Rtb -Msg "  $($sec.SqlInstance): MODIFY REPLICA Fehler (nicht kritisch) – $_"
+                }
+            }
+
+            # AG-Eigentümer auf jedem Replikat auf das SQL-Dienstkonto setzen. Wer CREATE bzw. JOIN
+            # ausführt, wird Eigentümer: beim SQL-Auth-Fallback das temporäre AGSetup_*-Login, das
+            # im Cleanup gelöscht wird (verwaister Eigentümer). Dienstkonto bevorzugt, sonst sysadmin.
+            foreach ($ownNode in @($primaryInstance) + @($secondaries | ForEach-Object { $_.SqlInstance })) {
+                try {
+                    $agOwner = $null
+                    if ($Config.ServiceAccount) {
+                        $svcHit = Invoke-DbaQuery -SqlInstance $ownNode -SqlCredential $sqlCred -EnableException `
+                            -Query "SELECT name FROM sys.server_principals WHERE name = N'$($Config.ServiceAccount -replace "'", "''")'"
+                        if ($svcHit) { $agOwner = $svcHit.name }
+                    }
+                    if (-not $agOwner) {
+                        $agOwner = Get-ValidSysAdminLogin -SqlInstance $ownNode -SqlCredential $sqlCred -PreferredLogin $Config.ServiceAccount
+                    }
+                    Invoke-DbaQuery -SqlInstance $ownNode -SqlCredential $sqlCred -EnableException `
+                        -Query "ALTER AUTHORIZATION ON AVAILABILITY GROUP::[$agName] TO [$($agOwner -replace '\]', ']]')];"
+                    Write-RtfInfo -Rtb $Rtb -Msg "  ${ownNode}: AG-Eigentümer = $agOwner."
+                } catch {
+                    Write-RtfWarn -Rtb $Rtb -Msg "  ${ownNode}: AG-Eigentümer konnte nicht gesetzt werden (nicht kritisch) – $_"
+                    Write-RtfWarn -Rtb $Rtb -Msg "  Bitte manuell: ALTER AUTHORIZATION ON AVAILABILITY GROUP::[$agName] TO [<Dienstkonto>];"
                 }
             }
 
