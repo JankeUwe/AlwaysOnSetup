@@ -1,6 +1,6 @@
 ﻿#Requires -RunAsAdministrator
 <#PSScriptInfo
-.VERSION 1.3.19
+.VERSION 1.3.20
 .GUID 3b8e5f2a-6c41-4d7e-9a53-1f0d8c2e7b64
 .AUTHOR Uwe Janke
 .COMPANYNAME dtcSoftware
@@ -70,7 +70,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 # Script-Version (für Log-Ausgabe)
 # ---------------------------------------------------------------------------
-$script:Version = '1.3.19'
+$script:Version = '1.3.20'
 
 # ---------------------------------------------------------------------------
 # Assemblies laden
@@ -1762,7 +1762,10 @@ function Update-ListenerIpFromDns {
 
 function Get-AgPreflightClusterState {
     # Liest Cluster, Nodes, Netze und alle Rollen (mit AG-Kennung, Netzwerknamen, IPs). Nur lesend.
-    $state = @{ ClusterName = ''; Nodes = @(); Networks = @(); Roles = @(); IpResponds = $false; AdStatus = 'unknown' }
+    $state = @{ ClusterName = ''; Nodes = @(); Networks = @(); Roles = @(); IpResponds = $false; AdStatus = 'unknown'; ToldMapNames = @() }
+    # AG-Namen, die sich der Cluster gemerkt hat (Cluster-Hive, auf allen Nodes gleich)
+    $toldMap = Get-Item -Path 'HKLM:\Cluster\HadrAgNameToldMap' -ErrorAction SilentlyContinue
+    if ($toldMap) { $state.ToldMapNames = @($toldMap.GetValueNames()) }
     $state.ClusterName = "$((Get-Cluster -ErrorAction Stop).Name)".Trim()
     $state.Nodes       = @(Get-ClusterNode -ErrorAction Stop | ForEach-Object { "$($_.Name)".Trim() })
     $state.Networks    = @(Get-ClusterNetwork -ErrorAction Stop | ForEach-Object {
@@ -1815,6 +1818,11 @@ function Test-AgPreflightRule {
     $ownRole = @($State.Roles | Where-Object { $_.Name -eq $agName }) | Select-Object -First 1
     if ($ownRole -and -not $ownRole.IsAg) {
         $problems.Add("Im Cluster gibt es schon eine Rolle '$agName', aber ohne Availability Group (Netzwerkname: $(@($ownRole.DnsNames) -join ', '); IP: $(@($ownRole.IPs) -join ', ')). Sie gehört nicht zu diesem Setup und wird nicht angefasst: anderen AG-Namen eintragen.")
+    }
+    if (-not $ownRole -and @($State.ToldMapNames) -contains $agName) {
+        $problems.Add("Der Cluster hat den AG-Namen '$agName' noch in der Registry (HKLM:\Cluster\HadrAgNameToldMap), es gibt aber keine Rolle dazu: Rest einer früheren AG. " +
+            "CREATE AVAILABILITY GROUP kann damit scheitern ('already exists'). Entweder anderen AG-Namen eintragen oder, wenn es die AG wirklich nicht mehr gibt, auf einem Node den Eintrag löschen: " +
+            "Remove-ItemProperty -Path 'HKLM:\Cluster\HadrAgNameToldMap' -Name '$($agName -replace "'", "''")'")
     }
 
     foreach ($role in @($State.Roles)) {

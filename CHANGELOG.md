@@ -1,5 +1,16 @@
 # AlwaysOnSetup — Changelog
 
+## [1.3.20] — 2026-12-16
+
+### Pre-flight reports a stale AG name in the cluster registry
+
+- If `HKLM:\Cluster\HadrAgNameToldMap` still holds the entered AG name but no cluster role of that name
+  exists, the pre-flight check stops before any change and names the command that removes the entry.
+  Before, step 6 only cleaned the entry when it also found a WSFC group of that name.
+- From a customer case: setup failed with "object already exists" under the old name and ran with a new
+  AG name; the old name was still in the registry. Removing the entry and re-running was not tested.
+- Tested on PS 5.1 with mocked cluster cmdlets (5 cases); not run against a real WSFC.
+
 ## [1.3.19] — 2026-12-16
 
 ### Fix: "Validate AD account" crashed when the account was not found
