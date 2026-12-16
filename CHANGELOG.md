@@ -1,5 +1,16 @@
 # AlwaysOnSetup — Changelog
 
+## [1.3.21] — 2026-12-16
+
+### AG name is proposed as SQLAG01
+
+- The AG name field was filled with the listener name. It is now `SQLAG01` (or the next number not used by
+  a cluster role or in `HadrAgNameToldMap`), so the role in the cluster is recognizable as an AG. The
+  listener name is given from outside and stays as it is. The field can still be changed.
+- An existing AG keeps its own name (before, a re-run proposed the listener name even if the AG was named
+  differently).
+- Tested on PS 5.1: name function only; reading the cluster was not run against a real WSFC.
+
 ## [1.3.20] — 2026-12-16
 
 ### Pre-flight reports a stale AG name in the cluster registry

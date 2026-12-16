@@ -1,6 +1,6 @@
 ﻿#Requires -RunAsAdministrator
 <#PSScriptInfo
-.VERSION 1.3.20
+.VERSION 1.3.21
 .GUID 3b8e5f2a-6c41-4d7e-9a53-1f0d8c2e7b64
 .AUTHOR Uwe Janke
 .COMPANYNAME dtcSoftware
@@ -70,7 +70,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 # Script-Version (für Log-Ausgabe)
 # ---------------------------------------------------------------------------
-$script:Version = '1.3.20'
+$script:Version = '1.3.21'
 
 # ---------------------------------------------------------------------------
 # Assemblies laden
@@ -833,6 +833,17 @@ function Test-ADAccount {
     }
 }
 
+function Get-DefaultAgName {
+    # Name der vorhandenen AG, sonst der erste freie Name SQLAG01..SQLAG99
+    param([string]$ExistingAgName, [string[]]$TakenNames)
+    if ($ExistingAgName) { return $ExistingAgName }
+    foreach ($i in 1..99) {
+        $name = 'SQLAG{0:d2}' -f $i
+        if (@($TakenNames) -notcontains $name) { return $name }
+    }
+    return ''
+}
+
 function Get-ClusterAndSqlInfo {
     param([System.Windows.Forms.RichTextBox]$Rtb)
 
@@ -867,6 +878,9 @@ function Get-ClusterAndSqlInfo {
     $listenerIP    = ''
     $listenerPort  = 1433   # Fallback falls Cluster keinen Port liefert
     $listenerMask  = '255.255.255.0'   # Fallback falls Cluster keine Maske liefert
+    $agRoleName    = ''                # AG-Rolle, aus der der Listener gelesen wurde
+    $agRoleNames   = @()
+    $roles         = @()
     try {
         $roles = Get-ClusterGroup
         Write-RtfInfo -Rtb $Rtb -Msg "Cluster-Rollen: $(($roles | Select-Object -ExpandProperty Name) -join ', ')"
@@ -918,6 +932,7 @@ function Get-ClusterAndSqlInfo {
                     continue
                 }
                 $listenerName = $candidate
+                $agRoleName   = $roleName
 
                 $ipRes = Get-ClusterResource | Where-Object {
                     $_.OwnerGroup -eq $roleName -and $_.ResourceType -like '*IP Address*'
@@ -949,7 +964,7 @@ function Get-ClusterAndSqlInfo {
             }
         }
         if (-not $listenerName) {
-            Write-RtfWarn -Rtb $Rtb -Msg "Keine AG-Rolle mit Listener gefunden. AG-Name, Listener-Name und Listener-IP (vom AD-Team) muessen manuell eingetragen werden!"
+            Write-RtfWarn -Rtb $Rtb -Msg "Keine AG-Rolle mit Listener gefunden. Listener-Name und Listener-IP (vom AD-Team) muessen manuell eingetragen werden!"
             # Maske nicht raten: aus dem einzigen Client-Netz des Clusters übernehmen
             $clientNets = @(Get-ClusterNetwork -ErrorAction SilentlyContinue | Where-Object { [int]$_.Role -band 2 })
             if ($clientNets.Count -eq 1) {
@@ -969,9 +984,14 @@ function Get-ClusterAndSqlInfo {
     $info['ListenerPort'] = $listenerPort
     $info['ListenerSubnetMask'] = $listenerMask
 
-    # AG-Name: Default = Listener-Name (nur wenn Listener gefunden!)
-    # Wenn leer -> manuell eintragen, NICHT ClusterName verwenden!
-    $info['AGName']       = $listenerName
+    # AG-Name: vorhandene AG behält ihren Namen (Wiederholungslauf), sonst SQLAG01, SQLAG02, ...
+    # Der Listener-Name ist vorgegeben und bewusst nicht der AG-Name.
+    if (-not $agRoleName -and $agRoleNames.Count -eq 1) { $agRoleName = $agRoleNames[0] }   # AG noch ohne Listener
+    $takenNames = @($roles | ForEach-Object { Get-ClusterObjectName $_ })
+    $toldMap = Get-Item -Path 'HKLM:\Cluster\HadrAgNameToldMap' -ErrorAction SilentlyContinue
+    if ($toldMap) { $takenNames += @($toldMap.GetValueNames()) }
+    $info['AGName'] = Get-DefaultAgName -ExistingAgName $agRoleName -TakenNames $takenNames
+    Write-RtfInfo -Rtb $Rtb -Msg "AG-Name: $($info['AGName'])"
 
     # ---- SQL Server Instanzen pro Node ----
     $sqlInstances   = @()
