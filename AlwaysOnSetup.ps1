@@ -1,6 +1,6 @@
 ﻿#Requires -RunAsAdministrator
 <#PSScriptInfo
-.VERSION 1.3.18
+.VERSION 1.3.19
 .GUID 3b8e5f2a-6c41-4d7e-9a53-1f0d8c2e7b64
 .AUTHOR Uwe Janke
 .COMPANYNAME dtcSoftware
@@ -70,7 +70,7 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------------------
 # Script-Version (für Log-Ausgabe)
 # ---------------------------------------------------------------------------
-$script:Version = '1.3.18'
+$script:Version = '1.3.19'
 
 # ---------------------------------------------------------------------------
 # Assemblies laden
@@ -826,7 +826,8 @@ function Test-ADAccount {
         $computer = [System.DirectoryServices.AccountManagement.ComputerPrincipal]::FindByIdentity($ctx, $samName)
         if ($null -ne $computer) { return @{ Found = $true; DisplayName = $computer.DisplayName; UPN = $samName } }
 
-        return @{ Found = $false }
+        # Error-Schluessel immer setzen: StrictMode wirft beim Zugriff auf fehlende Schluessel
+        return @{ Found = $false; Error = $null }
     } catch {
         return @{ Found = $false; Error = $_.Exception.Message }
     }

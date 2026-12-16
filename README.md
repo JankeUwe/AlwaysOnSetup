@@ -52,7 +52,7 @@ AlwaysOnSetup.ps1	Main script (WinForms GUI + automation logic)
 AlwaysOn_Doku.html	Technical documentation
 AlwaysOn_Handbuch.docx	User manual
 Version
-1.3.10 — 2026-11-01 — see CHANGELOG.md for all releases
+1.3.19 — 2026-12-16 — see CHANGELOG.md for all releases
 More Information
 Documentation: www.powershelldba.de/alwaysonsetup/
 Website: www.powershelldba.de

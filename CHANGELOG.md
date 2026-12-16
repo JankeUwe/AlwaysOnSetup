@@ -1,5 +1,14 @@
 # AlwaysOnSetup — Changelog
 
+## [1.3.19] — 2026-12-16
+
+### Fix: "Validate AD account" crashed when the account was not found
+
+- `Test-ADAccount` returned a result without an `Error` entry if neither a user nor a computer account matched.
+  Under `Set-StrictMode` the click handler then threw `PropertyNotFoundException` (unhandled-exception dialog).
+  It now shows "Account not found in AD".
+- Tested under PS 5.1 with mocked AD calls; not run against a real domain (no domain in the lab).
+
 ## [1.3.18] — 2026-12-10
 
 ### AG owner is the service account, not the temporary login
